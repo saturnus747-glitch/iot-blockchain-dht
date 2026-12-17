@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard IoT Blockchain - ESP32 DHT</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8;
+      --temp: #f97316; --hum: #38bdf8; --ok: #22c55e; --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 24px 20px 8px; max-width: 1100px; margin: 0 auto; }
+    h1 { margin: 0 0 4px; font-size: 1.5rem; }
+    .sub { color: var(--muted); font-size: .9rem; word-break: break-all; }
+    .sub a { color: var(--hum); }
+    main { max-width: 1100px; margin: 0 auto; padding: 12px 20px 40px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; }
+    .label { color: var(--muted); font-size: .85rem; }
+    .value { font-size: 2.2rem; font-weight: 700; margin-top: 6px; }
+    .temp { color: var(--temp); } .hum { color: var(--hum); }
+    .status { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
+    .chart-card { margin-top: 16px; }
+    canvas { width: 100% !important; max-height: 340px; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #334155; }
+    th { color: var(--muted); font-weight: 500; }
+    .table-wrap { max-height: 360px; overflow: auto; }
+    footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Monitoring Suhu &amp; Kelembapan Berbasis Blockchain</h1>
+    <div class="sub">
+      ESP32 + DHT &rarr; Smart Contract (Ethereum Sepolia) &rarr; Web ini<br />
+      Contract: <a id="contractLink" href="#" target="_blank" rel="noopener">memuat...</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid">
+      <div class="card">
+        <div class="label">Suhu terakhir</div>
+        <div class="value temp" id="tempNow">--</div>
+      </div>
+      <div class="card">
+        <div class="label">Kelembapan terakhir</div>
+        <div class="value hum" id="humNow">--</div>
+      </div>
+      <div class="card">
+        <div class="label">Total data di blockchain</div>
+        <div class="value" id="total">--</div>
+      </div>
+      <div class="card">
+        <div class="label">Status</div>
+        <div class="value" style="font-size:1rem">
+          <span class="status"><span class="dot" id="dot"></span><span id="statusText">Menghubungkan...</span></span>
+        </div>
+        <div class="label" id="lastUpdate" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div class="card chart-card">
+      <div class="label" style="margin-bottom:10px">Grafik 50 data terakhir</div>
+      <canvas id="chart"></canvas>
+    </div>
+
+    <div class="card chart-card">
+      <div class="label" style="margin-bottom:10px">Riwayat data (dari smart contract)</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Waktu</th><th>Device</th><th>Suhu (&deg;C)</th><th>Kelembapan (%)</th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <footer>Data dibaca langsung dari blockchain, refresh otomatis tiap 15 detik.</footer>
+
+  <script>
+    const REFRESH_MS = 15000;
+    const fmtTime = (ts) => new Date(ts * 1000).toLocaleString("id-ID");
+
+    const chart = new Chart(document.getElementById("chart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: "Suhu (°C)", data: [], borderColor: "#f97316", backgroundColor: "#f9731633", tension: 0.3, yAxisID: "y" },
+          { label: "Kelembapan (%)", data: [], borderColor: "#38bdf8", backgroundColor: "#38bdf833", tension: 0.3, yAxisID: "y1" },
+        ],
+      },
+      options: {
+        responsive: true,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { color: "#e2e8f0" } } },
+        scales: {
+          x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#334155" } },
+          y: { position: "left", ticks: { color: "#f97316" }, grid: { color: "#334155" }, title: { display: true, text: "°C", color: "#f97316" } },
+          y1: { position: "right", ticks: { color: "#38bdf8" }, grid: { drawOnChartArea: false }, title: { display: true, text: "%", color: "#38bdf8" } },
+        },
+      },
+    });
+
+    function setStatus(ok, text) {
+      document.getElementById("dot").className = "dot " + (ok ? "ok" : "err");
+      document.getElementById("statusText").textContent = text;
+    }
+
+    async function load() {
+      try {
+        const res = await fetch("/api/data?n=50");
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.error);
+
+        const link = document.getElementById("contractLink");
+        link.textContent = json.contract;
+        link.href = `https://sepolia.etherscan.io/address/${json.contract}`;
+
+        document.getElementById("total").textContent = json.total;
+        const r = json.readings;
+
+        if (r.length) {
+          const last = r[r.length - 1];
+          document.getElementById("tempNow").textContent = last.temperature.toFixed(1) + " °C";
+          document.getElementById("humNow").textContent = last.humidity.toFixed(1) + " %";
+          document.getElementById("lastUpdate").textContent = "Data terakhir: " + fmtTime(last.timestamp);
+        }
+
+        chart.data.labels = r.map((x) => new Date(x.timestamp * 1000).toLocaleTimeString("id-ID"));
+        chart.data.datasets[0].data = r.map((x) => x.temperature);
+        chart.data.datasets[1].data = r.map((x) => x.humidity);
+        chart.update();
+
+        const startIndex = json.total - r.length;
+        document.getElementById("tbody").innerHTML = r
+          .map((x, i) => ({ ...x, idx: startIndex + i }))
+          .reverse()
+          .map((x) => `<tr><td>${x.idx}</td><td>${fmtTime(x.timestamp)}</td><td>${x.deviceId}</td><td>${x.temperature.toFixed(2)}</td><td>${x.humidity.toFixed(2)}</td></tr>`)
+          .join("");
+
+        setStatus(true, "Terhubung ke blockchain");
+      } catch (e) {
+        console.error(e);
+        setStatus(false, "Error: " + e.message);
+      }
+    }
+
+    load();
+    setInterval(load, REFRESH_MS);
+  </script>
+</body>
+</html>

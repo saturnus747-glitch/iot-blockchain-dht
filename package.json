@@ -1,0 +1,13 @@
+{
+  "name": "iot-blockchain-dht",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ESP32 + DHT -> Smart Contract (Sepolia) -> Dashboard di Vercel",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ethers": "^6.13.4"
+  }
+}
