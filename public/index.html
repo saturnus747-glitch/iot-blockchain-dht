@@ -3,42 +3,48 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dashboard IoT Blockchain - ESP32 DHT</title>
+  <title>Dashboard IoT Blockchain + AI - ESP32 DHT</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
     :root {
       --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8;
-      --temp: #f97316; --hum: #38bdf8; --ok: #22c55e; --err: #ef4444;
+      --temp: #f97316; --hum: #38bdf8; --pred: #a78bfa; --ok: #22c55e; --err: #ef4444;
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
-    header { padding: 24px 20px 8px; max-width: 1100px; margin: 0 auto; }
+    header { padding: 24px 20px 8px; max-width: 1150px; margin: 0 auto; }
     h1 { margin: 0 0 4px; font-size: 1.5rem; }
     .sub { color: var(--muted); font-size: .9rem; word-break: break-all; }
     .sub a { color: var(--hum); }
-    main { max-width: 1100px; margin: 0 auto; padding: 12px 20px 40px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    main { max-width: 1150px; margin: 0 auto; padding: 12px 20px 40px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
     .card { background: var(--card); border-radius: 14px; padding: 18px; }
     .label { color: var(--muted); font-size: .85rem; }
-    .value { font-size: 2.2rem; font-weight: 700; margin-top: 6px; }
-    .temp { color: var(--temp); } .hum { color: var(--hum); }
-    .status { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; }
+    .value { font-size: 2.1rem; font-weight: 700; margin-top: 6px; }
+    .value.sm { font-size: 1.1rem; }
+    .temp { color: var(--temp); } .hum { color: var(--hum); } .pred { color: var(--pred); }
+    .status { display: inline-flex; align-items: center; gap: 8px; font-size: .95rem; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
     .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
+    .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+    .pill.ok { background: #14532d; color: #bbf7d0; }
+    .pill.err { background: #7f1d1d; color: #fecaca; }
+    .hash { font-family: ui-monospace, Consolas, monospace; font-size: .75rem; color: var(--muted); word-break: break-all; margin-top: 6px; }
     .chart-card { margin-top: 16px; }
-    canvas { width: 100% !important; max-height: 340px; }
+    canvas { width: 100% !important; max-height: 360px; }
     table { width: 100%; border-collapse: collapse; font-size: .9rem; }
     th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #334155; }
     th { color: var(--muted); font-weight: 500; }
-    .table-wrap { max-height: 360px; overflow: auto; }
+    tr.anomali td { background: rgba(239, 68, 68, .08); }
+    .table-wrap { max-height: 380px; overflow: auto; }
     footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20px; }
   </style>
 </head>
 <body>
   <header>
-    <h1>Monitoring Suhu &amp; Kelembapan Berbasis Blockchain</h1>
+    <h1>Monitoring Suhu &amp; Kelembapan Berbasis Blockchain + AI</h1>
     <div class="sub">
-      ESP32 + DHT &rarr; Smart Contract (Ethereum Sepolia) &rarr; Web ini<br />
+      ESP32 + DHT22 &rarr; AI (deteksi anomali &amp; prediksi) &rarr; Smart Contract (Ethereum Sepolia) &rarr; Web ini<br />
       Contract: <a id="contractLink" href="#" target="_blank" rel="noopener">memuat...</a>
     </div>
   </header>
@@ -54,12 +60,26 @@
         <div class="value hum" id="humNow">--</div>
       </div>
       <div class="card">
-        <div class="label">Total data di blockchain</div>
+        <div class="label" id="predLabel">Prediksi AI (10 menit lagi)</div>
+        <div class="value pred" id="predNow">--</div>
+      </div>
+      <div class="card">
+        <div class="label">Status AI data terakhir</div>
+        <div class="value sm" id="aiNow">--</div>
+        <div class="label" id="aiScore" style="margin-top:6px"></div>
+      </div>
+      <div class="card">
+        <div class="label">Total data / anomali</div>
         <div class="value" id="total">--</div>
       </div>
       <div class="card">
-        <div class="label">Status</div>
-        <div class="value" style="font-size:1rem">
+        <div class="label">Bukti model AI (on-chain)</div>
+        <div class="value sm" id="modelStatus">--</div>
+        <div class="hash" id="modelHash"></div>
+      </div>
+      <div class="card">
+        <div class="label">Koneksi</div>
+        <div class="value sm">
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">Menghubungkan...</span></span>
         </div>
         <div class="label" id="lastUpdate" style="margin-top:8px"></div>
@@ -67,33 +87,35 @@
     </div>
 
     <div class="card chart-card">
-      <div class="label" style="margin-bottom:10px">Grafik 50 data terakhir</div>
+      <div class="label" style="margin-bottom:10px">Grafik 50 data terakhir (titik merah = anomali menurut AI)</div>
       <canvas id="chart"></canvas>
     </div>
 
     <div class="card chart-card">
-      <div class="label" style="margin-bottom:10px">Riwayat data (dari smart contract)</div>
+      <div class="label" style="margin-bottom:10px">Riwayat data dan hasil AI (dari smart contract)</div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>#</th><th>Waktu</th><th>Device</th><th>Suhu (&deg;C)</th><th>Kelembapan (%)</th></tr></thead>
+          <thead><tr><th>#</th><th>Waktu</th><th>Device</th><th>Suhu (&deg;C)</th><th>Kelembapan (%)</th><th>Prediksi (&deg;C)</th><th>Skor</th><th>Status AI</th></tr></thead>
           <tbody id="tbody"></tbody>
         </table>
       </div>
     </div>
   </main>
 
-  <footer>Data dibaca langsung dari blockchain, refresh otomatis tiap 15 detik.</footer>
+  <footer>Data dan hasil AI dibaca langsung dari blockchain, refresh otomatis tiap 15 detik.</footer>
 
   <script>
     const REFRESH_MS = 15000;
     const fmtTime = (ts) => new Date(ts * 1000).toLocaleString("id-ID");
+    const pill = (s) => s === 1 ? '<span class="pill err">ANOMALI</span>' : '<span class="pill ok">NORMAL</span>';
 
     const chart = new Chart(document.getElementById("chart"), {
       type: "line",
       data: {
         labels: [],
         datasets: [
-          { label: "Suhu (°C)", data: [], borderColor: "#f97316", backgroundColor: "#f9731633", tension: 0.3, yAxisID: "y" },
+          { label: "Suhu (°C)", data: [], borderColor: "#f97316", backgroundColor: "#f9731633", tension: 0.3, yAxisID: "y", pointRadius: [], pointBackgroundColor: [] },
+          { label: "Prediksi AI suhu +10 mnt (°C)", data: [], borderColor: "#a78bfa", borderDash: [6, 6], pointRadius: 0, tension: 0.3, yAxisID: "y" },
           { label: "Kelembapan (%)", data: [], borderColor: "#38bdf8", backgroundColor: "#38bdf833", tension: 0.3, yAxisID: "y1" },
         ],
       },
@@ -124,26 +146,37 @@
         link.textContent = json.contract;
         link.href = `https://sepolia.etherscan.io/address/${json.contract}`;
 
-        document.getElementById("total").textContent = json.total;
-        const r = json.readings;
+        document.getElementById("total").textContent = `${json.total} / ${json.anomalyCount}`;
+        document.getElementById("predLabel").textContent = `Prediksi AI (${json.model.horizonMinutes} menit lagi)`;
+        document.getElementById("modelStatus").innerHTML = json.model.verified
+          ? `<span class="pill ok">Terverifikasi</span> v${json.model.version} ${json.model.name}`
+          : `<span class="pill err">Hash belum cocok</span> v${json.model.version}`;
+        document.getElementById("modelHash").textContent = json.model.hash;
 
+        const r = json.readings;
         if (r.length) {
           const last = r[r.length - 1];
           document.getElementById("tempNow").textContent = last.temperature.toFixed(1) + " °C";
           document.getElementById("humNow").textContent = last.humidity.toFixed(1) + " %";
+          document.getElementById("predNow").textContent = last.predictedTemp.toFixed(1) + " °C";
+          document.getElementById("aiNow").innerHTML = pill(last.status);
+          document.getElementById("aiScore").textContent = "Skor anomali (z): " + last.anomalyScore.toFixed(2);
           document.getElementById("lastUpdate").textContent = "Data terakhir: " + fmtTime(last.timestamp);
         }
 
         chart.data.labels = r.map((x) => new Date(x.timestamp * 1000).toLocaleTimeString("id-ID"));
         chart.data.datasets[0].data = r.map((x) => x.temperature);
-        chart.data.datasets[1].data = r.map((x) => x.humidity);
+        chart.data.datasets[0].pointRadius = r.map((x) => (x.status === 1 ? 7 : 3));
+        chart.data.datasets[0].pointBackgroundColor = r.map((x) => (x.status === 1 ? "#ef4444" : "#f97316"));
+        chart.data.datasets[1].data = r.map((x) => x.predictedTemp);
+        chart.data.datasets[2].data = r.map((x) => x.humidity);
         chart.update();
 
         const startIndex = json.total - r.length;
         document.getElementById("tbody").innerHTML = r
           .map((x, i) => ({ ...x, idx: startIndex + i }))
           .reverse()
-          .map((x) => `<tr><td>${x.idx}</td><td>${fmtTime(x.timestamp)}</td><td>${x.deviceId}</td><td>${x.temperature.toFixed(2)}</td><td>${x.humidity.toFixed(2)}</td></tr>`)
+          .map((x) => `<tr class="${x.status === 1 ? "anomali" : ""}"><td>${x.idx}</td><td>${fmtTime(x.timestamp)}</td><td>${x.deviceId}</td><td>${x.temperature.toFixed(2)}</td><td>${x.humidity.toFixed(2)}</td><td>${x.predictedTemp.toFixed(2)}</td><td>${x.anomalyScore.toFixed(2)}</td><td>${pill(x.status)}</td></tr>`)
           .join("");
 
         setStatus(true, "Terhubung ke blockchain");
