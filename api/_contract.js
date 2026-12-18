@@ -1,11 +1,15 @@
 // Helper bersama untuk semua API route (file diawali "_" tidak jadi endpoint di Vercel)
 import { ethers } from "ethers";
 
+const READING =
+  "tuple(int32 temperature, uint32 humidity, uint64 timestamp, int32 predictedTemp, uint32 anomalyScore, uint8 status, uint16 modelVersion, string deviceId)";
+
 export const ABI = [
-  "function addReading(string deviceId, int32 temperature, uint32 humidity) returns (uint256)",
+  "function addReading(string deviceId, int32 temperature, uint32 humidity, int32 predictedTemp, uint32 anomalyScore, uint8 status, uint16 modelVersion) returns (uint256)",
   "function getCount() view returns (uint256)",
-  "function getLatest(uint256 n) view returns (tuple(int32 temperature, uint32 humidity, uint64 timestamp, string deviceId)[])",
-  "event NewReading(uint256 indexed id, string deviceId, int32 temperature, uint32 humidity, uint64 timestamp)",
+  "function anomalyCount() view returns (uint256)",
+  "function modelHashes(uint16) view returns (bytes32)",
+  `function getLatest(uint256 n) view returns (${READING}[])`,
 ];
 
 export function getProvider() {
@@ -25,4 +29,18 @@ export function getWriteContract() {
   if (!pk) throw new Error("PRIVATE_KEY belum di-set");
   const wallet = new ethers.Wallet(pk, getProvider());
   return new ethers.Contract(process.env.CONTRACT_ADDRESS, ABI, wallet);
+}
+
+// Ubah data mentah dari contract (x100) jadi angka biasa
+export function toReading(r) {
+  return {
+    deviceId: r.deviceId,
+    temperature: Number(r.temperature) / 100,
+    humidity: Number(r.humidity) / 100,
+    timestamp: Number(r.timestamp),
+    predictedTemp: Number(r.predictedTemp) / 100,
+    anomalyScore: Number(r.anomalyScore) / 100,
+    status: Number(r.status),
+    modelVersion: Number(r.modelVersion),
+  };
 }

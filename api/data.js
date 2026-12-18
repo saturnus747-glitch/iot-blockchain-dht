@@ -1,20 +1,21 @@
 // GET /api/data?n=50
-// Dipakai dashboard untuk mengambil data terbaru langsung dari smart contract.
-import { getReadContract } from "./_contract.js";
+// Dipakai dashboard untuk mengambil data terbaru + hasil AI langsung dari smart contract.
+import { getReadContract, toReading } from "./_contract.js";
+import { MODEL, modelHash } from "./_ai.js";
 
 export default async function handler(req, res) {
   try {
     const n = Math.min(Math.max(parseInt(req.query.n || "50", 10) || 50, 1), 200);
     const contract = getReadContract();
 
-    const [count, latest] = await Promise.all([contract.getCount(), contract.getLatest(n)]);
+    const [count, anomalies, latest, onChainHash] = await Promise.all([
+      contract.getCount(),
+      contract.anomalyCount(),
+      contract.getLatest(n),
+      contract.modelHashes(MODEL.version),
+    ]);
 
-    const readings = latest.map((r) => ({
-      deviceId: r.deviceId,
-      temperature: Number(r.temperature) / 100,
-      humidity: Number(r.humidity) / 100,
-      timestamp: Number(r.timestamp),
-    }));
+    const localHash = modelHash();
 
     res.setHeader("Cache-Control", "s-maxage=5, stale-while-revalidate=10");
     return res.status(200).json({
@@ -22,7 +23,16 @@ export default async function handler(req, res) {
       contract: process.env.CONTRACT_ADDRESS,
       network: "sepolia",
       total: Number(count),
-      readings,
+      anomalyCount: Number(anomalies),
+      model: {
+        name: MODEL.name,
+        version: MODEL.version,
+        horizonMinutes: MODEL.horizonSeconds / 60,
+        hash: localHash,
+        onChainHash,
+        verified: onChainHash.toLowerCase() === localHash.toLowerCase(),
+      },
+      readings: latest.map(toReading),
     });
   } catch (err) {
     console.error(err);
